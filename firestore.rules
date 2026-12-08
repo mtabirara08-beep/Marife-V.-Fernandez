@@ -1,0 +1,249 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string && emailKey.size() > 3 && emailKey.size() <= 160 && emailKey.matches('^[^/]+@[^/]+\\.[^/]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'markanthonytabirara3@gmail.com';
+    }
+
+    function userExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isSignedIn() && userExists() && getUserRole() == 'admin');
+    }
+
+    function isApprover() {
+      return isSignedIn() && userExists() && getUserRole() == 'approver';
+    }
+
+    function isDutyOfficer() {
+      return isSignedIn() && userExists() && getUserRole() == 'bdrrmc_officer';
+    }
+
+    function isStaff() {
+      return isAdmin() || isApprover() || isDutyOfficer();
+    }
+
+    function hasAssignedRole(targetRole) {
+      return isEmailVerified()
+        && exists(/databases/$(database)/documents/role_assignments/$(request.auth.token.email))
+        && get(/databases/$(database)/documents/role_assignments/$(request.auth.token.email)).data.role == targetRole;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'purok', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'role', 'purok', 'badgeNumber', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['resident', 'bdrrmc_officer', 'approver', 'admin']
+        && data.purok is string && data.purok.size() >= 1 && data.purok.size() <= 60
+        && (!('badgeNumber' in data) || (data.badgeNumber is string && data.badgeNumber.size() <= 60))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoleAssignment(data) {
+      return data.keys().hasAll(['email', 'role', 'assignedBy', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'role', 'assignedBy', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['resident', 'bdrrmc_officer', 'approver', 'admin']
+        && data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll(['id', 'authorUid', 'reporterName', 'purok', 'incidentType', 'severity', 'notes', 'consentRa10173', 'status', 'syncedOffline', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'authorUid', 'reporterName', 'purok', 'incidentType', 'severity', 'notes', 'consentRa10173', 'status', 'syncedOffline', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.authorUid)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 120
+        && data.purok is string && data.purok.size() >= 1 && data.purok.size() <= 40
+        && data.incidentType in ['rising_water', 'landslide_risk', 'blocked_drain', 'trapped_resident', 'power_outage']
+        && data.severity in ['low', 'moderate', 'critical']
+        && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 500
+        && data.consentRa10173 is bool
+        && data.status in ['pending', 'verified', 'merged', 'escalated', 'resolved']
+        && data.syncedOffline is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlert(data) {
+      return data.keys().hasAll(['id', 'authorUid', 'hazardLevel', 'title', 'summary', 'affectedPuroks', 'issuingAuthority', 'expiresAt', 'status', 'smsDispatchedCount', 'manualFallbackActive', 'createdAt'])
+        && data.keys().hasOnly(['id', 'authorUid', 'hazardLevel', 'title', 'summary', 'affectedPuroks', 'issuingAuthority', 'expiresAt', 'status', 'smsDispatchedCount', 'manualFallbackActive', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.authorUid)
+        && data.hazardLevel in ['normal', 'advisory', 'alert', 'emergency']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 1000
+        && data.affectedPuroks is list && data.affectedPuroks.size() > 0 && data.affectedPuroks.size() <= 10 && data.affectedPuroks[0] is string
+        && data.issuingAuthority is string && data.issuingAuthority.size() >= 1 && data.issuingAuthority.size() <= 160
+        && data.expiresAt is string && data.expiresAt.size() >= 1 && data.expiresAt.size() <= 64
+        && data.status in ['active', 'superseded', 'expired']
+        && data.smsDispatchedCount is number && data.smsDispatchedCount >= 0
+        && data.manualFallbackActive is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actor', 'role', 'action', 'details', 'category', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actor', 'role', 'action', 'details', 'category', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.actorUid)
+        && data.actor is string && data.actor.size() >= 1 && data.actor.size() <= 120
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 80
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 500
+        && data.category in ['sensor', 'fis_eval', 'alert_gate', 'incident', 'fallback', 'auth']
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'resident' || isBootstrappedAdmin() || hasAssignedRole(incoming().role));
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'purok', 'photoURL', 'updatedAt']))
+          || (isOwner(userId) && isBootstrappedAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'name', 'purok', 'badgeNumber', 'photoURL', 'updatedAt']))
+          || (isOwner(userId) && hasAssignedRole(incoming().role) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'name', 'purok', 'badgeNumber', 'photoURL', 'updatedAt']))
+          || isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(userId) && isAdmin();
+    }
+
+    match /role_assignments/{emailKey} {
+      allow get: if isValidEmailKey(emailKey) && ((isEmailVerified() && emailKey == request.auth.token.email) || isAdmin());
+      allow list: if isAdmin() || (isEmailVerified() && resource.data.email == request.auth.token.email);
+      allow create: if isSignedIn()
+        && isValidEmailKey(emailKey)
+        && isValidRoleAssignment(incoming())
+        && incoming().email == emailKey
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidEmailKey(emailKey)
+        && isValidRoleAssignment(incoming())
+        && incoming().email == existing().email
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isSignedIn() && isValidEmailKey(emailKey) && isAdmin();
+    }
+
+    match /incidents/{incidentId} {
+      allow get: if isSignedIn() && isValidId(incidentId) && (existing().authorUid == request.auth.uid || isStaff());
+      allow list: if isSignedIn() && (resource.data.authorUid == request.auth.uid || isStaff());
+      allow create: if isSignedIn()
+        && isValidId(incidentId)
+        && isValidIncident(incoming())
+        && incoming().id == incidentId
+        && incoming().authorUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(incidentId)
+        && isValidIncident(incoming())
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isStaff() && existing().status != 'resolved' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          || isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(incidentId) && isAdmin();
+    }
+
+    match /alerts/{alertId} {
+      allow get: if isSignedIn() && isValidId(alertId);
+      allow list: if isSignedIn() && resource.data.status in ['active', 'superseded', 'expired'];
+      allow create: if isSignedIn()
+        && isValidId(alertId)
+        && isValidAlert(incoming())
+        && incoming().id == alertId
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isApprover() || isAdmin());
+      allow update: if isSignedIn()
+        && isValidId(alertId)
+        && isValidAlert(incoming())
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          ((isApprover() || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          || isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(alertId) && isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (existing().actorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.actorUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

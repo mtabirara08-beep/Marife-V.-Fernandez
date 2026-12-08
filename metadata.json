@@ -1,0 +1,8 @@
+{
+  "name": "Remix LigtasNet Sto. Niño Flood Warning",
+  "description": "Community flood warning, IoT monitoring, and emergency response system for Barangay Sto. Niño, Virac, Catanduanes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
